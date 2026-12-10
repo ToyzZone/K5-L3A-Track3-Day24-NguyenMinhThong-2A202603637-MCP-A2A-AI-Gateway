@@ -4,6 +4,7 @@ Reads only `<root>/outputs/` and `<root>/traces/trace.jsonl`; the only write is
 `<root>/review/flags.jsonl` (flag_case).
 
     python advanced/mcp_apps/case_review.py --root .          # stdio
+    python advanced/mcp_apps/case_review.py --http 3001       # HTTP, cho ext-apps basic-host
     CASE_REVIEW_ROOT=/path/to/repo python advanced/mcp_apps/case_review.py
 """
 
@@ -193,7 +194,25 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     default_root = os.environ.get("CASE_REVIEW_ROOT", Path(__file__).resolve().parents[2])
     parser.add_argument("--root", default=default_root, help="thư mục chứa outputs/ và traces/")
-    create_server(parser.parse_args().root).run()  # stdio
+    parser.add_argument("--http", type=int, metavar="PORT", help="Streamable HTTP thay vì stdio")
+    args = parser.parse_args()
+    server = create_server(args.root)
+    if args.http is None:
+        server.run()  # stdio
+        return
+
+    # ext-apps basic-host gọi server thẳng từ trình duyệt (origin :8080) nên cần CORS.
+    import uvicorn
+    from starlette.middleware.cors import CORSMiddleware
+
+    app = CORSMiddleware(
+        server.streamable_http_app(),
+        allow_origins=["http://localhost:8080", "http://127.0.0.1:8080"],
+        allow_methods=["GET", "POST", "DELETE"],
+        allow_headers=["*"],
+        expose_headers=["mcp-session-id", "mcp-protocol-version"],
+    )
+    uvicorn.run(app, host="127.0.0.1", port=args.http)
 
 
 if __name__ == "__main__":

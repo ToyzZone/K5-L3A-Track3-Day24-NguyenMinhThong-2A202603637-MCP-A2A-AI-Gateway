@@ -7,7 +7,7 @@ Spec: [docs/advanced/01-mcp-apps.md](../../docs/advanced/01-mcp-apps.md).
 | `case_review.py` | MCP server `case-review` (dùng `mcp.server.apps.Apps`). Chỉ đọc `outputs/`, `traces/trace.jsonl`; chỉ ghi `review/flags.jsonl`. |
 | `review.html` | UI `ui://case-review/review.html` (MIME `text/html;profile=mcp-app`). HTML/JS thuần, không CDN, chỉ dùng `textContent`. |
 | `tests/test_case_review.py` | Test bằng `async with Client(server)` (in-process), dữ liệu giả trong `tmp_path`. |
-| `demo_host/` | Host demo tự viết (`host.py` + `host.html`) để chạy UI trong iframe và chụp màn hình. |
+| `demo_host/` | Host demo tự viết (`host.py` + `host.html`) và `basic_host_shots.mjs` (chụp ảnh trong ext-apps `basic-host`). |
 | `screenshots/` | Ảnh chụp từ headless Edge. |
 
 Tools:
@@ -52,10 +52,45 @@ không chờ iframe (chạy ở tiến trình khác) nên ảnh bị chụp trư
 Thêm `&autoflag=NEEDS_HUMAN_REVIEW` vào URL thì host tự bấm nút "Flag case" trong iframe sau khi UI render.
 Lệnh này ghi thật vào `review/flags.jsonl` của repo.
 
-## Cái gì đã render UI trong ảnh chụp (nói thật)
+## Demo trong ext-apps `examples/basic-host`
 
-Ảnh **không** được chụp trong một chat host thật hay `examples/basic-host` của ext-apps. Chúng được render bởi
-**host tối giản tự viết** trong `demo_host/`:
+`basic-host` gọi server thẳng từ trình duyệt qua Streamable HTTP. Vì vậy server có thêm cờ `--http PORT`, bật
+CORS cho origin `localhost:8080`.
+
+```bash
+# Terminal 1: server case-review qua HTTP
+python advanced/mcp_apps/case_review.py --root . --http 3001
+
+# Terminal 2: basic-host (repo ext-apps; cần node và bun)
+git clone --depth 1 https://github.com/modelcontextprotocol/ext-apps.git && cd ext-apps && npm ci
+cd examples/basic-host && npm run build && SERVERS='["http://localhost:3001/mcp"]' bun serve.ts
+# mở http://localhost:8080, chọn tool review_case, nhập {"case_id": "L3A_MOCK_022"}, bấm Call Tool
+
+# Chụp ảnh tự động (Playwright có sẵn trong node_modules của ext-apps, chạy bằng Edge)
+EXT_APPS=/path/to/ext-apps node advanced/mcp_apps/demo_host/basic_host_shots.mjs \
+  advanced/mcp_apps/screenshots/basic-host L3A_MOCK_022 L3A_MOCK_094 L3A_MOCK_007 L3A_MOCK_022:NEEDS_HUMAN_REVIEW
+```
+
+Kết quả:
+
+- `basic-host` dựng sandbox proxy hai lớp theo spec: host ở `:8080`, proxy ở `:8081`, view trong `srcdoc`.
+  UI chạy được mà không phải sửa gì.
+- Danh sách tool cho model chỉ có `review_case`, `list_cases`, `list_flagged`. Host đã ẩn `flag_case`
+  (`visibility=["app"]`).
+- Bấm *Flag case* trong view thì host chuyển `tools/call` tới server và ghi dòng `L3A_MOCK_022` vào
+  `review/flags.jsonl`. Bấm lại thì UI hiện "Đã đánh dấu trước đó" và file không thêm dòng.
+
+| Ảnh (`screenshots/basic-host/`) | Nội dung |
+| --- | --- |
+| `01_review_L3A_MOCK_022.png` | Giao trễ, 2 seller, data conflict `delivery_date`, timeline 19 event. |
+| `02_review_L3A_MOCK_094.png` | Giao trễ có data conflict, hoàn 92.51 BRL. |
+| `03_review_L3A_MOCK_007.png` | `insufficient_evidence`, confidence 0.3, hoàn 0 BRL. |
+| `04_flagged_L3A_MOCK_022.png` | Sau khi bấm "Flag case": "Đã đánh dấu L3A_MOCK_022 · NEEDS_HUMAN_REVIEW". |
+
+## Host tối giản tự viết (`demo_host/host.py`, ảnh trong `screenshots/`)
+
+Host này được viết trước để thấy rõ từng message postMessage (khung log bên phải mỗi ảnh). Nó **không phải**
+`basic-host`; phần demo chính là mục ở trên.
 
 - `host.py` (Starlette + uvicorn) gọi server `case-review` in-process qua `mcp.Client`, trên `outputs/` và
   `traces/` thật của repo: `resources/read` lấy HTML, `tools/call` cho `review_case`, và proxy `tools/call` từ
@@ -87,7 +122,7 @@ Lệnh này ghi thật vào `review/flags.jsonl` của repo.
 | `../secrets` bị từ chối | `test_path_traversal_rejected` |
 | `flag_case` idempotent, `list_flagged`, không sửa `outputs/` | `test_flag_case_idempotent_and_listed` |
 | Test bằng client in-process | cả 5 test dùng `async with Client(create_server(tmp_path))` |
-| Demo: duyệt 3 case, đánh dấu 1 case | ảnh 01 đến 04 (host tự viết, xem trên) |
+| Demo: duyệt 3 case, đánh dấu 1 case | `screenshots/basic-host/` 01 đến 04 (ext-apps `basic-host`); thêm `screenshots/` 01 đến 05 (host tự viết) |
 
 ## Câu hỏi thảo luận
 
