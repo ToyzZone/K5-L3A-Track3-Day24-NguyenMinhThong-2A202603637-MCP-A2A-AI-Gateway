@@ -265,31 +265,37 @@ và phủ từng tiêu chí hoàn thành:
 | Idempotent | flag hai lần chỉ tạo một dòng |
 | Chỉ đọc | `outputs/` giữ nguyên từng byte |
 
-Demo: duyệt 3 case (022, 094, 007) và đánh dấu 1 case (013). Kết quả đánh dấu nằm ở
+**Demo trong ext-apps `examples/basic-host`**, host tham chiếu mà đề gợi ý: duyệt 3 case (022, 094, 007)
+và đánh dấu 1 case (022, vì có 2 seller và xung đột dữ liệu). Kết quả đánh dấu nằm ở
 [`review/flags.jsonl`](../../review/flags.jsonl).
+- Server chạy bằng `case_review.py --http 3001` (Streamable HTTP, có CORS cho `basic-host`).
+- `basic-host` dựng sandbox proxy hai lớp: host ở `:8080`, proxy ở `:8081`, view trong `srcdoc`.
+  `review.html` chạy được mà không phải sửa gì.
+- Danh sách tool cho model chỉ có `review_case`, `list_cases`, `list_flagged`. Host đã ẩn `flag_case`
+  (`visibility=["app"]`).
+- Bấm *Flag case* trong view thì host chuyển `tools/call` tới server và ghi thêm một dòng. Bấm lại thì
+  UI hiện "Đã đánh dấu trước đó" và file không thêm dòng.
+- Ảnh được chụp tự động bằng
+  [`demo_host/basic_host_shots.mjs`](../../advanced/mcp_apps/demo_host/basic_host_shots.mjs) (Playwright
+  điều khiển Edge headless). Script chỉ thay người dùng chọn tool, nhập `case_id` và bấm nút.
+- Dữ liệu thật không có ref nào thiếu liên kết, nên ảnh không có dòng đỏ. Phần phát hiện ref không liên
+  kết được chứng minh bằng test.
 
-**Nói thật về host:** UI **không** được render trong một chat host thật hay `basic-host` của ext-apps.
-Nó chạy trong host tối giản tự viết, [`advanced/mcp_apps/demo_host/`](../../advanced/mcp_apps/demo_host/),
-gồm Starlette + `mcp.Client` và một iframe `sandbox="allow-scripts"`.
-- Host này thực hiện đủ các bước giao thức trong đề: `ui/initialize`, `initialized`, `tool-input`,
-  `tool-result`, `tools/call` và `size-changed`. Khung log bên phải ảnh ghi lại từng message.
-- Host chặn model gọi `flag_case` (trả 403).
-- Host không có lớp sandbox proxy thứ hai và không đặt CSP như spec yêu cầu với web host.
-- Dữ liệu thật không có ref nào thiếu liên kết, nên ảnh không có dòng đỏ. Phần phát hiện ref không
-  liên kết được chứng minh bằng test.
-- Ảnh 04 chụp ở chế độ `autoflag`: iframe có thêm `allow-same-origin` để trang host tự bấm nút *Flag
-  case* thay người dùng. Chế độ này chỉ dùng để chụp ảnh; chạy bình thường chỉ có `allow-scripts`.
-  Ảnh 04 cũng dùng bản `review.html` cũ hơn một chút; bản mới chỉ thêm code báo kích thước và `nowrap`
-  cho ô timeline.
-
-| Case 022: 2 seller, xung đột `delivery_date` | Case 013 sau khi bấm *Flag case* |
+| Case 022 trong `basic-host`: 2 seller, xung đột `delivery_date` | Case 022 sau khi bấm *Flag case* |
 | --- | --- |
-| ![review 022](../../advanced/mcp_apps/screenshots/01_review_L3A_MOCK_022.png) | ![flagged 013](../../advanced/mcp_apps/screenshots/04_flagged_L3A_MOCK_013.png) |
+| ![review 022](../../advanced/mcp_apps/screenshots/basic-host/01_review_L3A_MOCK_022.png) | ![flagged 022](../../advanced/mcp_apps/screenshots/basic-host/04_flagged_L3A_MOCK_022.png) |
 
-Các ảnh còn lại trong cùng thư mục:
-- [094](../../advanced/mcp_apps/screenshots/02_review_L3A_MOCK_094.png)
-- [007 `insufficient_evidence`](../../advanced/mcp_apps/screenshots/03_review_L3A_MOCK_007.png)
-- [`../secrets` bị từ chối](../../advanced/mcp_apps/screenshots/05_rejected_path_traversal.png)
+Hai case còn lại trong `basic-host`:
+- [094](../../advanced/mcp_apps/screenshots/basic-host/02_review_L3A_MOCK_094.png)
+- [007 `insufficient_evidence`](../../advanced/mcp_apps/screenshots/basic-host/03_review_L3A_MOCK_007.png)
+
+Trước đó bài còn có một host tối giản tự viết,
+[`demo_host/host.py`](../../advanced/mcp_apps/demo_host/host.py). Host này hiện log từng message postMessage
+(`ui/initialize`, `tool-input`, `tool-result`, `tools/call`, `size-changed`), không có sandbox proxy hai lớp
+và không đặt CSP. Ảnh của nó nằm trong [`screenshots/`](../../advanced/mcp_apps/screenshots/), gồm:
+- [ảnh đánh dấu case 013](../../advanced/mcp_apps/screenshots/04_flagged_L3A_MOCK_013.png), chụp ở chế độ
+  `autoflag`: iframe có thêm `allow-same-origin` để trang host tự bấm nút;
+- [ảnh `../secrets` bị từ chối](../../advanced/mcp_apps/screenshots/05_rejected_path_traversal.png).
 
 ### 6.2 AG-UI: timeline điều tra và chat ([README](../../advanced/ag_ui/README.md))
 
