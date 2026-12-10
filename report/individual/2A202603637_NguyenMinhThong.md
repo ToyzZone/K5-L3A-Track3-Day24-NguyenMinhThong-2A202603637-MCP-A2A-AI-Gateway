@@ -225,5 +225,107 @@ Bài là **mô phỏng**. Với mỗi phần, nêu một hệ quả cụ thể c
 
 ## 6. Bonus (nếu làm)
 
-Đang làm: MCP Apps (`advanced/mcp_apps/`) và AG-UI (`advanced/ag_ui/`). Mục này sẽ được cập nhật
-cách chạy, test và ảnh chụp khi hoàn thành.
+Làm cả hai bài, code trong [`advanced/`](../../advanced/README.md). Cách chạy chi tiết và trả lời câu
+hỏi thảo luận nằm trong README của từng thư mục. `solve_case` không bị sửa: sha của `workflow.py`
+vẫn là `6fdecce059f7`, đúng như lần chạy chấm điểm.
+
+```text
+$ pytest advanced -q
+17 passed            # 5 MCP Apps + 12 AG-UI
+$ pytest -q
+65 passed            # test gốc của repo, không đổi
+```
+
+### 6.1 MCP Apps: server `case-review` ([README](../../advanced/mcp_apps/README.md))
+
+Server `case_review.py` dùng `mcp.server.apps.Apps`. Nó chỉ đọc `outputs/` và `traces/trace.jsonl`,
+và chỉ ghi vào `review/flags.jsonl`.
+
+- **Tool `review_case(case_id)`** gắn với `ui://case-review/review.html`. Tool trả:
+  - `content` dạng text, cho host không hỗ trợ Apps;
+  - `structuredContent` gồm assessment, các dòng hoàn tiền, bên chịu trách nhiệm, `data_conflicts`
+    và timeline trace. Timeline không đưa `attributes` ra ngoài.
+  - Mỗi `evidence_ref` kèm tên agent đã `tool_result_consumed` nó. Ref không có agent nào tiêu thụ
+    được đánh `linked=false` và tô đỏ.
+- **Tool `flag_case`** có `visibility=["app"]`, nên chỉ UI gọi được, model không gọi được. Gọi lại với
+  cùng `(case_id, reason_code)` không ghi thêm dòng.
+- **Kiểm tra đầu vào:** `case_id` phải khớp `CASE_ID_PATTERN.fullmatch` trước khi ghép đường dẫn, nên
+  `../secrets` bị từ chối. `reason_code` phải khớp `^[A-Z][A-Z0-9_]{2,79}$`.
+
+Test `tests/test_case_review.py` dùng `async with Client(create_server(tmp_path))` (client in-process)
+và phủ từng tiêu chí hoàn thành:
+
+| Tiêu chí | Nội dung test |
+| --- | --- |
+| Metadata | `list_tools` có `resourceUri` và `visibility` đúng |
+| Resource | MIME là `text/html;profile=mcp-app` |
+| Ref không liên kết | ref chỉ có trên `policy_decided`, hoặc thuộc case khác, thì không được tính là liên kết |
+| Path traversal | `../secrets` bị từ chối |
+| Idempotent | flag hai lần chỉ tạo một dòng |
+| Chỉ đọc | `outputs/` giữ nguyên từng byte |
+
+Demo: duyệt 3 case (022, 094, 007) và đánh dấu 1 case (013). Kết quả đánh dấu nằm ở
+[`review/flags.jsonl`](../../review/flags.jsonl).
+
+**Nói thật về host:** UI **không** được render trong một chat host thật hay `basic-host` của ext-apps.
+Nó chạy trong host tối giản tự viết, [`advanced/mcp_apps/demo_host/`](../../advanced/mcp_apps/demo_host/),
+gồm Starlette + `mcp.Client` và một iframe `sandbox="allow-scripts"`.
+- Host này thực hiện đủ các bước giao thức trong đề: `ui/initialize`, `initialized`, `tool-input`,
+  `tool-result`, `tools/call` và `size-changed`. Khung log bên phải ảnh ghi lại từng message.
+- Host chặn model gọi `flag_case` (trả 403).
+- Host không có lớp sandbox proxy thứ hai và không đặt CSP như spec yêu cầu với web host.
+- Dữ liệu thật không có ref nào thiếu liên kết, nên ảnh không có dòng đỏ. Phần phát hiện ref không
+  liên kết được chứng minh bằng test.
+- Ảnh 04 chụp ở chế độ `autoflag`: iframe có thêm `allow-same-origin` để trang host tự bấm nút *Flag
+  case* thay người dùng. Chế độ này chỉ dùng để chụp ảnh; chạy bình thường chỉ có `allow-scripts`.
+  Ảnh 04 cũng dùng bản `review.html` cũ hơn một chút; bản mới chỉ thêm code báo kích thước và `nowrap`
+  cho ô timeline.
+
+| Case 022: 2 seller, xung đột `delivery_date` | Case 013 sau khi bấm *Flag case* |
+| --- | --- |
+| ![review 022](../../advanced/mcp_apps/screenshots/01_review_L3A_MOCK_022.png) | ![flagged 013](../../advanced/mcp_apps/screenshots/04_flagged_L3A_MOCK_013.png) |
+
+Các ảnh còn lại trong cùng thư mục:
+- [094](../../advanced/mcp_apps/screenshots/02_review_L3A_MOCK_094.png)
+- [007 `insufficient_evidence`](../../advanced/mcp_apps/screenshots/03_review_L3A_MOCK_007.png)
+- [`../secrets` bị từ chối](../../advanced/mcp_apps/screenshots/05_rejected_path_traversal.png)
+
+### 6.2 AG-UI: timeline điều tra và chat ([README](../../advanced/ag_ui/README.md))
+
+Backend `server.py` dùng Starlette: `POST /agent` nhận RunAgentInput và trả SSE. Nó chạy `solve_case`
+thật và bọc hai lớp quanh nó:
+- **Gateway quan sát:** mỗi lời gọi tool sinh `TOOL_CALL_START/ARGS/END/RESULT`. Result chỉ gồm
+  `{evidence_ref, domain, found}`.
+- **Bộ theo dõi lần thử:** mỗi lần thử bị lỗi sinh `STATE_DELTA` vào `/failed_attempts`. Lớp này nằm
+  dưới `ResilientGateway`, nên UI thấy được retry.
+
+Trace writer cũng được bọc: mỗi event của trace thành một `STATE_DELTA` trên timeline, và
+`task_assigned`/`handoff` thành `STEP_STARTED`/`STEP_FINISHED`. Mọi lỗi, kể cả `NotImplementedError`,
+kết thúc bằng `RUN_ERROR`. Frontend `index.html` tự đọc SSE, tự áp JSON Patch và chỉ render bằng
+`textContent`.
+
+12 test trong `tests/test_agui.py` dùng gateway giả với `solve_case` thật:
+
+| Tiêu chí | Nội dung test |
+| --- | --- |
+| Thứ tự event | đủ các quy tắc thứ tự trong đề |
+| Áp state | `STATE_SNAPSHOT` cộng mọi delta cho ra `status=done`, đúng `output.case_id` và đủ 5 loại event bắt buộc |
+| Hỏi tiếp | câu hỏi sau trong cùng `threadId` được trả lời từ output đã có |
+| Lỗi solver | solver ném lỗi thì kết thúc bằng `RUN_ERROR` |
+| Retry | lỗi 503 một lần thì được retry và run vẫn xong |
+| Đóng stream | đóng stream thì huỷ solver |
+
+Demo chạy với **`--fault-rate 0.05`** trên một mock server thứ hai (cổng 8011, audit riêng), nên
+`mock-data/audit.jsonl` của bài chính không bị ghi thêm. Cả hai ảnh đều có một tool call bị 503,
+được retry (nhãn "retry ×1"), và run vẫn `done`.
+
+| Case 022: `get_policy` retry, hỏi số tiền và trách nhiệm | Case 035: `get_refunds` retry, hỏi trách nhiệm và bằng chứng |
+| --- | --- |
+| ![agui 022](../../advanced/ag_ui/screenshots/01-done-chat-L3A_MOCK_022.png) | ![agui 035](../../advanced/ag_ui/screenshots/02-retry-fault-0.05-L3A_MOCK_035.png) |
+
+Giới hạn:
+- Chat trả lời bằng rule, không dùng LLM, và luôn trả lời bằng tiếng Việt.
+- Output theo thread chỉ lưu trong RAM.
+- Nguồn dữ liệu sập hẳn thì trả `RUN_ERROR`, không có output fallback như CLI.
+- Khi shipment-agent handoff hai lần cho cùng một assignment (nhánh xung đột dữ liệu), chỉ lần đầu
+  đóng step. Lần thứ hai chỉ hiện trên timeline.
