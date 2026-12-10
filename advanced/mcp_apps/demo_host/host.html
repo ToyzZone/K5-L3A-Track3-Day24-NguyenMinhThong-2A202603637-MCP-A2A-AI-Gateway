@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>case-review demo host</title>
+<style>
+  body { font: 13px/1.4 system-ui, sans-serif; margin: 0; background: #eaeef2; color: #1f2328; }
+  header { padding: 8px 16px; background: #24292f; color: #fff; }
+  header b { font-weight: 600; }
+  main { display: flex; gap: 12px; padding: 12px; align-items: flex-start; }
+  #frame-box { flex: 1; background: #fff; border: 1px solid #d0d7de; border-radius: 6px; overflow: hidden; }
+  iframe { display: block; width: 100%; height: 300px; border: 0; }
+  #log { width: 300px; margin: 0; padding: 8px; background: #fff; border: 1px solid #d0d7de; border-radius: 6px;
+         font: 11px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<header><b>Demo host tự viết</b> (không phải ext-apps basic-host) · tool: review_case · case: <span id="case"></span></header>
+<main>
+  <div id="frame-box"><iframe id="view" title="case-review MCP App"></iframe></div>
+  <pre id="log">postMessage log (host ⇄ view)
+</pre>
+</main>
+<script>
+"use strict";
+// Host side of MCP Apps (ext-apps 2026-01-26), minimal: one sandboxed iframe, no sandbox proxy.
+const params = new URLSearchParams(location.search);
+const caseId = params.get("case") || "L3A_MOCK_022";
+const autoflag = params.get("autoflag");  // demo only: click the view's flag button
+const iframe = document.getElementById("view");
+let toolResultSent = false;
+let autoflagDone = false;
+document.getElementById("case").textContent = caseId;
+
+function log(direction, text) { document.getElementById("log").textContent += direction + " " + text + "\n"; }
+function toView(message) {
+  log("→", message.method || "response #" + message.id);
+  // The sandboxed view has an opaque origin, so "*" is the only usable targetOrigin.
+  iframe.contentWindow.postMessage({ jsonrpc: "2.0", ...message }, "*");
+}
+async function callTool(caller, name, args) {
+  const response = await fetch("/api/tools/call?caller=" + caller, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, arguments: args }),
+  });
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error);
+  return body;
+}
+
+window.addEventListener("message", async (event) => {
+  if (event.source !== iframe.contentWindow) return;
+  const msg = event.data;
+  if (!msg || msg.jsonrpc !== "2.0") return;
+  log("←", msg.method === "ui/notifications/size-changed"
+    ? msg.method + " " + msg.params.width + "x" + msg.params.height : msg.method || "response #" + msg.id);
+
+  if (msg.method === "ui/initialize") {
+    toView({ id: msg.id, result: {
+      protocolVersion: "2026-01-26",
+      hostInfo: { name: "case-review-demo-host", version: "0.1.0" },
+      hostCapabilities: { serverTools: {} },
+      hostContext: { theme: "light", displayMode: "inline" },
+    } });
+  } else if (msg.method === "ui/notifications/initialized") {
+    // Nothing is sent to the view before `initialized` (spec rule).
+    const args = { case_id: caseId };
+    toView({ method: "ui/notifications/tool-input", params: { arguments: args } });
+    const result = await callTool("model", "review_case", args);
+    toView({ method: "ui/notifications/tool-result", params: result });
+    toolResultSent = true;
+  } else if (msg.method === "tools/call") {
+    try {
+      toView({ id: msg.id, result: await callTool("app", msg.params.name, msg.params.arguments) });
+    } catch (err) {
+      toView({ id: msg.id, error: { code: -32000, message: err.message } });
+    }
+  } else if (msg.method === "ui/notifications/size-changed") {
+    iframe.style.height = msg.params.height + "px";
+    if (autoflag && toolResultSent && !autoflagDone) {
+      // Demo only: needs a same-origin frame (see below) to reach the view's DOM.
+      autoflagDone = true;
+      const doc = iframe.contentDocument;
+      doc.getElementById("reason").value = autoflag;
+      doc.getElementById("flag-btn").click();
+    }
+  }
+});
+
+fetch("/api/ui").then((r) => r.json()).then((ui) => {
+  log("·", "resources/read → " + ui.mimeType);
+  // Normal runs: allow-scripts only (opaque origin, the view cannot touch the host).
+  // autoflag runs add allow-same-origin so this page can click the view's button for a screenshot.
+  iframe.setAttribute("sandbox", autoflag ? "allow-scripts allow-same-origin" : "allow-scripts");
+  iframe.srcdoc = ui.html;
+});
+</script>
+</body>
+</html>
