@@ -221,7 +221,8 @@ Bài là **mô phỏng**. Với mỗi phần, nêu một hệ quả cụ thể c
 - **Tài liệu:** README, `docs/GUIDE.md`, `docs/mock-server.md`, `docs/resilience.md`,
   `docs/advanced/01-mcp-apps.md`, `docs/advanced/02-ag-ui.md`, RUBRIC, RULES, mã nguồn
   `resilience.py`, `simulation.py`, `cli.py`, `verify.py`.
-- **Người đã trao đổi:** (học viên tự bổ sung nếu có).
+- **Người đã trao đổi:** không có. Bài làm một mình; công cụ hỗ trợ duy nhất là Claude Code như đã ghi
+  ở trên.
 
 ## 6. Bonus (nếu làm)
 
